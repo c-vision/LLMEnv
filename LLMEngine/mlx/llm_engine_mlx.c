@@ -129,12 +129,22 @@ static int mlx_kv_set_max(LlmEngineLlmModel m, int n) {
     return llm_ai_mlx_model_set_kv_max((llm_ai_mlx_model_handle)m, n);
 }
 
+/* CAP_DECIDE (ABI v8): readout batch di opzioni + restricted softmax. */
+static void* mlx_decide_plan_create(LlmEngineLlmSession s, const LlmEngineDecideOption* options,
+                                    int n_options, float head_temperature) {
+    return llm_ai_mlx_decide_plan_create((llm_ai_mlx_session_handle)s, options, n_options, head_temperature);
+}
+static int mlx_decide_plan_run(void* plan, float* out_logprob, float* out_prob, int* out_argmax) {
+    return llm_ai_mlx_decide_plan_run(plan, out_logprob, out_prob, out_argmax);
+}
+static void mlx_decide_plan_free(void* plan) { llm_ai_mlx_decide_plan_free(plan); }
+
 static const LlmEngineLlmEngine LLM_MLX_ENGINE = {
     .name = "mlx",
     .caps = LLMMODELIO_CAP_IDS | LLMMODELIO_CAP_PREFIX | LLMMODELIO_CAP_BATCH |
             LLMMODELIO_CAP_CHUNK | LLMMODELIO_CAP_LORA | LLMMODELIO_CAP_KV |
             LLMMODELIO_CAP_LOGPROBS | LLMMODELIO_CAP_CONSTRAINED | LLMMODELIO_CAP_EMBED |
-            LLMMODELIO_CAP_KV_MAX,
+            LLMMODELIO_CAP_KV_MAX | LLMMODELIO_CAP_DECIDE,
     .load_model = mlx_load, .free_model = mlx_free,
     .create_session = mlx_sess, .destroy_session = mlx_dsess,
     .append_ids = mlx_append_ids, .append_text = NULL,
@@ -168,6 +178,10 @@ static const LlmEngineLlmEngine LLM_MLX_ENGINE = {
     .generate_id_masked = mlx_generate_id_masked,
     /* ABI v7 (in coda): statistiche di speculazione per posizione. */
     .spec_stats = mlx_spec_stats,
+    /* ABI v8 (in coda): decide = readout opzioni + restricted softmax. */
+    .decide_plan_create = mlx_decide_plan_create,
+    .decide_plan_run = mlx_decide_plan_run,
+    .decide_plan_free = mlx_decide_plan_free,
 };
 
 const LlmEngineLlmEngine* llmengine_llm_engine_mlx(void) { return &LLM_MLX_ENGINE; }

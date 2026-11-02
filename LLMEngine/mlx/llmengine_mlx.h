@@ -20,6 +20,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "llmengine.h"         /* ABI comune: tipi vtable/tipi opzione (es. LlmEngineDecideOption) */
 #include "llm_engine_opts.h"   /* registro opzioni: parametri azionabili da BASIC/CLI (niente env) */
 
 #ifdef __cplusplus
@@ -720,6 +721,19 @@ int llm_ai_mlx_splash_store_selftest(char* out, size_t cap);
 int llm_ai_mlx_splash_pool_selftest(char* out, size_t cap);
 int llm_ai_mlx_splash_attn_selftest(char* out, size_t cap);
 int llm_ai_mlx_splash_mpp_probe(char* out, size_t cap);
+
+/* DECIDE (ABI v8, CAP_DECIDE): readout batch di N opzioni a token singolo + restricted softmax.
+ * Vedi la documentazione di LlmEngineDecideOption e dei campi decide_* in llmengine.h.
+ * `handle` deve essere una sessione gia' prefillata (posizione "pending" valida). Il piano non
+ * possiede la sessione e non ne modifica lo stato. Ritorna NULL su argomenti invalidi. */
+void* llm_ai_mlx_decide_plan_create(llm_ai_mlx_session_handle handle,
+                                    const LlmEngineDecideOption* options, int n_options,
+                                    float head_temperature);
+/* Esegue il readout UNA volta e scrive n_options logprob/prob + argmax. 0 / -1. */
+int llm_ai_mlx_decide_plan_run(void* plan, float* out_logprob, float* out_prob, int* out_argmax);
+void llm_ai_mlx_decide_plan_free(void* plan);
+/* Self-test model-free della matematica di scoring (bias/T/softmax/pad/argmax): 0 = PASS. */
+int llm_ai_mlx_decide_selftest(char* out, size_t cap);
 
 #ifdef __cplusplus
 }

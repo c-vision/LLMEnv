@@ -22,8 +22,11 @@
  * disponibile, PRIMA di dereferenziarla. v2 = logprobs + constrained + kv_stats/kv_clear (MLX).
  * v3 = token_topk (distribuzione top-k alla posizione pending, MLX).
  * v4 = embed_ids (embedding IDS-based, MLX).
- * v5 = set_expert_swap (offload esperti MoE da disco, MLX). */
-#define LLMENGINE_ABI_VERSION 7u
+ * v5 = set_expert_swap (offload esperti MoE da disco, MLX).
+ * v6 = generate_id_masked (grammatica con bitmask, MLX).
+ * v7 = spec_stats (statistiche di speculazione per posizione, MLX).
+ * v8 = decide_plan_create/run/free (readout batch di opzioni + restricted softmax, MLX). */
+#define LLMENGINE_ABI_VERSION 8u
 
 #ifdef __cplusplus
 extern "C" {
@@ -44,7 +47,18 @@ enum {
     LLMMODELIO_CAP_LOGPROBS = 1 << 10,  /* token_logprob / last_logprob / generate_ids_probs */
     LLMMODELIO_CAP_CONSTRAINED = 1 << 11, /* generate_id_constrained (argmax ristretto) */
     LLMMODELIO_CAP_KV_MAX    = 1 << 12,  /* kv_set_max: dimensione contesto/KV a runtime */
+    LLMMODELIO_CAP_DECIDE    = 1 << 13,  /* decide_plan_create/run/free (readout opzioni) */
 };
+
+/* Opzione di una decisione (CAP_DECIDE). L'upstream ms-swift impone il vincolo HARD
+ * "un solo token per opzione": qui `option_token_id` è l'id di quel token, già risolto dal
+ * chiamante col tokenizer del modello. `-1` = pad (opzione assente in questa domanda): non
+ * contribuisce alla softmax e riceve probabilità 0. */
+typedef struct {
+    int32_t option_token_id;   /* id del token-opzione; -1 = pad */
+    float   bias;              /* bias dello slot da scoring_head.json (0 = neutro) */
+    float   temperature;       /* T per-kind (>0; <=0 = 1.0) */
+} LlmEngineDecideOption;
 
 /* Parametri di sampling (sottoinsieme comune). I campi non supportati sono ignorati. */
 typedef struct {
@@ -196,6 +210,32 @@ typedef struct LlmEngineLlmEngine {
      * distinguere "K troppo grande" da "draft debole", che in tok/s si confondono.
      * `size` obbligatorio (= sizeof): campi futuri accodati. Ritorna 0/-1. */
     int   (*spec_stats)(LlmEngineLlmSession s, LlmEngineLlmSpecStats* out);
+
+    /* ── ABI v8 — campi NUOVI in coda (NULL se il motore non li implementa). ──────────────────
+     * DECIDE (CAP_DECIDE): readout in UN solo passaggio della distribuzione alle posizioni
+     * "pending" per N opzioni a token singolo, con restricted softmax sulle opzioni.
+     *
+     *   decide_plan_create(s, options, n_options, head_temperature)
+     *       Crea un piano legato alla sessione `s` (già prefillata sullo stato/prefix). Le opzioni
+     *       sono token singoli (vincolo HARD: multi-token = errore del chiamante, non fallback
+     *       silenzioso). `head_temperature` è il T globale della testa di scoring (>0; <=0 = 1).
+     *       Ritorna un handle opaco o NULL. NON modifica lo stato della sessione.
+     *
+     *   decide_plan_run(plan, out_logprob, out_prob, out_argmax)
+     *       Legge UNA volta i logits alla posizione pending e scrive per ogni opzione:
+     *       `out_logprob[k]` = log p naturale del token-opzione;
+     *       `out_prob[k]`     = softmax mascherata di z_k = (logprob_k + bias_k)/(head_T*T_k);
+     *       `*out_argmax`     = indice dell'opzione con probabilità massima (pad esclusi).
+     *       Gli array hanno `n_options` elementi. Ritorna 0 o -1.
+     *
+     *   decide_plan_free(plan) — libera il piano (non la sessione).
+     *
+     * Calibrazione: bias/T sono INPUT del chiamante (artefatto esterno, es. scoring_head.json);
+     * il motore non incorpora pesi PUL. Senza calibrazione passare bias=0, T=1. */
+    void* (*decide_plan_create)(LlmEngineLlmSession s, const LlmEngineDecideOption* options,
+                                int n_options, float head_temperature);
+    int   (*decide_plan_run)(void* plan, float* out_logprob, float* out_prob, int* out_argmax);
+    void  (*decide_plan_free)(void* plan);
 } LlmEngineLlmEngine;
 
 /* Versione dell'ABI esportata dal runner (== LLMENGINE_ABI_VERSION dell'header con cui e' stato

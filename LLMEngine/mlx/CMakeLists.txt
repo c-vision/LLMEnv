@@ -610,6 +610,21 @@ if(LLM_BUILD_DSV4_TESTS)
     add_test(NAME llm_mlx_xs_pool COMMAND llm_mlx_xs_pool_test)
 endif()
 
+# DECIDE (ABI v8, CAP_DECIDE): test MODEL-FREE della matematica di scoring + validazione piano.
+# L'E2E (llm_mlx_decide_e2e) richiede un modello e non è un ctest: probe manuale.
+add_executable(llm_mlx_decide_test tests/llm_mlx_decide_test.c)
+target_link_libraries(llm_mlx_decide_test PRIVATE llm_ai_mlx)
+target_include_directories(llm_mlx_decide_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/../Options)
+set_target_properties(llm_mlx_decide_test PROPERTIES LINKER_LANGUAGE CXX)
+add_test(NAME llm_mlx_decide COMMAND llm_mlx_decide_test)
+
+add_executable(llm_mlx_decide_e2e tests/llm_mlx_decide_e2e.c)
+target_link_libraries(llm_mlx_decide_e2e PRIVATE llm_ai_mlx)
+target_include_directories(llm_mlx_decide_e2e PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/../Options)
+set_target_properties(llm_mlx_decide_e2e PROPERTIES LINKER_LANGUAGE CXX)
+
 # Route B 24 GB (2026-10-30): esegue un modello MLX reale con budget stretto
 # (LLM_NO_WIRE/LLM_NO_PRETOUCH via registro, offload, kvquant) e stampa
 # load/prefill/decode + peak RSS. Richiede un modello: NON è un ctest, è un probe.
