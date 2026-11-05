@@ -932,6 +932,9 @@ int llm_ai_mlx_session_last_hidden(llm_ai_mlx_session_handle handle, float* out,
 
     mlx_array h32 = mlx_array_new();
     bool ok = mlx_astype(&h32, s->pending_h, MLX_FLOAT32, s->model->stream) == 0;
+    /* MLX è lazy: senza eval il buffer di h32 non esiste (puntatore nullo con attivazioni bf16/f16,
+     * dove astype non è un no-op). */
+    if (ok) ok = mlx_array_eval(h32) == 0;
     if (ok) {
         const float* data = mlx_array_data_float32(h32);
         int n = (int)mlx_array_size(h32);
