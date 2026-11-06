@@ -39,6 +39,15 @@ variables) and are read by the token-id path FastLLM uses: `llama_ngl`,
 `llama_n_ubatch`, `llama_threads`, `llama_threads_batch`, `llama_flash_attn`,
 `llama_offload_kqv`, `llama_check_tensors`, `llama_no_host`.
 
+**CPU-only mode.** The common option `device=cpu` (also `auto`, the default, and `gpu`) selects
+no-GPU execution: the device list is restricted to ggml's CPU backend, every layer stays on the
+CPU, and the KV cache and host-tensor ops are not offloaded (`offload_kqv` and `op_offload`
+are off). It is read from the options registry like the knobs above; the underlying ABI field is
+`llm_ai_model_params.cpu_only` (appended at the end of the struct, guarded by `size`). Other
+engines (MLX today) refuse `device=cpu` with an explicit error instead of silently using the GPU.
+Check it with `llama_options_smoke <model.gguf> cpu`: the log shows `offloaded 0/N layers`, CPU
+KV and compute buffers, and a single graph split.
+
 Smoke tests (OFF by default): `-DLLMENGINE_LLAMA_BUILD_TESTS=ON` builds
 `llama_params_smoke` and `llama_options_smoke`. Both must call `llm_ai_shutdown()`
 before exiting; otherwise ggml-metal's teardown trips a residency-set assert

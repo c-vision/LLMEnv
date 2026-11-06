@@ -59,6 +59,7 @@ static Opt g_opts[] = {
     /* ── Ramo llama.cpp (2026-10-30): placement e memoria dei GGUF. Servono a eseguire
      * modelli MoE più grandi della RAM (es. 125B su 24 GB): esperti in CPU file-backed
      * via mmap, attenzione/dense su Metal. ─────────────────────────────────────── */
+    { "device",           "dispositivo di calcolo: auto|gpu|cpu. `cpu` = NESSUNA GPU (oggi supportato dal ramo llama.cpp/GGUF; gli altri motori rifiutano con errore esplicito invece di usare la GPU)", T_STR, 0, 0, 0, 0, 0, 0, "auto", "auto", 0, "cpu" },
     { "llama_ngl",          "ramo llama.cpp: strati su GPU (-1 = tutti, 0 = solo CPU)", T_INT, -1, -1, 0, 0, 0, 0, {0}, NULL, 0, "8" },
     { "n_cpu_moe",          "esperti MoE in CPU: 0 nessuno, N primi N layer, -1 tutti, -2 auto (file > 60% RAM)", T_INT, -2, -2, 0, 0, 0, 0, {0}, NULL, 0, "-1" },
     { "llama_ram_budget_mb","ramo llama.cpp: budget RAM per la politica AUTO di n_cpu_moe (0 = RAM fisica)", T_INT, 0, 0, 0, 0, 0, 0, {0}, NULL, 0, "24576" },

@@ -1,7 +1,7 @@
 /* Integration smoke (2026-10-30): il percorso REALE che usa FastLLM per i GGUF —
  * l'engine ABI `llamacpp_ids` — deve leggere i parametri dal REGISTRO OPZIONI
  * (mai env): n_cpu_moe, llama_ngl, llama_n_batch/ubatch.
- * Uso: ./llama_options_smoke <model.gguf>
+ * Uso: ./llama_options_smoke <model.gguf> [auto|gpu|cpu]   (argv[2] = device; cpu = nessuna GPU)
  */
 #include "llmengine.h"
 #include "llm_engine_opts.h"
@@ -23,6 +23,8 @@ int main(int argc, char** argv) {
     if (llm_ai_mlx_opt_set("llama_n_batch", "512") != 0)  { fprintf(stderr, "FAIL opt llama_n_batch\n"); return 1; }
     if (llm_ai_mlx_opt_set("llama_n_ubatch", "128") != 0) { fprintf(stderr, "FAIL opt llama_n_ubatch\n"); return 1; }
     if (llm_ai_mlx_opt_is_set("n_cpu_moe") != 1) { fprintf(stderr, "FAIL is_set\n"); return 1; }
+    /* 1b. opzionale: secondo argomento = valore di `device` (auto|gpu|cpu), es. `cpu` per il percorso solo-CPU */
+    if (argc > 2 && llm_ai_mlx_opt_set("device", argv[2]) != 0) { fprintf(stderr, "FAIL opt device=%s\n", argv[2]); return 1; }
 
     /* 2. engine ABI + load */
     const LlmEngineLlmEngine* e = llmengine_llm_engine_llamacpp_ids();
@@ -42,6 +44,7 @@ int main(int argc, char** argv) {
     int used = 0, cap = 0;
     if (e->kv_stats) (void)e->kv_stats(s, &used, &cap);
     printf("ABI ok: %d token generati, kv %d/%d\n", n, used, cap);
+    printf("ids:"); for (int i = 0; i < n; i++) printf(" %d", (int)out[i]); printf("\n");
 
     e->destroy_session(s);
     e->free_model(m);

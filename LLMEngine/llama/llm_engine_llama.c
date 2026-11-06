@@ -27,6 +27,13 @@
  * `llm_ai_mlx_opt_get_int` restituisce anche il default compilato, quindi la
  * presenza va decisa con `is_set`; il ponte `opt_env` resta per il registro
  * avanzato (nomi non curati) e per la transizione. */
+/* 1 se l'opzione comune `device` vale "cpu" (solo CPU). Mai da env: solo registro opzioni. */
+static int lc_device_is_cpu(void) {
+    char dev[16] = {0};
+    if (llm_ai_mlx_opt_get_str("device", dev, (int)sizeof dev) != 0) return 0;
+    return strcmp(dev, "cpu") == 0;
+}
+
 static int lc_opt_int(const char* name, int def) {
     if (llm_ai_mlx_opt_is_set(name) == 1) {
         int v = 0;
@@ -117,6 +124,8 @@ static LlmEngineLlmModel lci_load(const char* path) {
     mp.load_mode      = lc_opt_int("llama_load_mode", -1);
     mp.check_tensors  = lc_opt_int("llama_check_tensors", 0);
     mp.no_host        = lc_opt_int("llama_no_host", 0);
+    /* device=cpu (opzione comune a tutti i motori): nessuna GPU. `auto`/`gpu` = comportamento storico. */
+    mp.cpu_only       = lc_device_is_cpu();
 
     int h = llm_ai_load_model_ex(path, &mp);
     /* All uscita libera sessioni e modelli PRIMA che ggml distrugga il device Metal (altrimenti GGML_ASSERT sui residency set).

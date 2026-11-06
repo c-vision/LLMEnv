@@ -33,6 +33,8 @@
 #include "llmengine_llama.h"
 
 #include <llama.h>
+#include <ggml-backend.h>
+#include <stddef.h>
 
 #include <pthread.h>
 #include <stdint.h>
@@ -85,6 +87,7 @@ typedef struct {
     int32_t n_cpu_moe_effective;   /* dopo la risoluzione AUTO (-1 = tutti) */
     int32_t load_mode_used;        /* enum llama_load_mode applicato */
     int32_t n_gpu_layers_used;
+    int32_t cpu_only;              /* 1 = device=cpu: nessuna GPU (devices, KV e op host) */
     /* Context di EMBEDDING PERSISTENTE per modello (RAG/bert): riusato tra le chiamate invece
      * di fare llama_init_from_model+llama_free a ogni testo. Su Metal l'init/free ripetuto del
      * device faceva scattare 'GGML_ASSERT([rsets->data count] == 0)' alla distruzione (bug di
@@ -685,6 +688,20 @@ int llm_ai_load_model_ex(const char* model_path, const llm_ai_model_params* p) {
     model_params.check_tensors = p->check_tensors != 0;
     model_params.no_host = p->no_host != 0;
 
+    /* Solo CPU: campo letto solo se la struct del chiamante lo contiene (guardia ABI su `size`). */
+    const int cpu_only = ((size_t)p->size >= offsetof(llm_ai_model_params, cpu_only) + sizeof(int32_t)) && p->cpu_only != 0;
+    ggml_backend_dev_t cpu_devices[2] = { NULL, NULL };
+    if (cpu_only) {
+        ggml_backend_dev_t cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+        if (cpu_dev == NULL) {
+            fprintf(stderr, "[llamacpp] device=cpu: backend CPU di ggml non disponibile\n");
+            return -1;
+        }
+        cpu_devices[0] = cpu_dev;           /* lista terminata da NULL: SOLO la CPU */
+        model_params.devices = cpu_devices;
+        model_params.n_gpu_layers = 0;
+    }
+
     /* Politica AUTO del placement MoE: se i pesi non stanno nel budget RAM,
      * gli esperti vanno in CPU (file-backed). Soglia 60%: lascia spazio a KV,
      * compute buffer e al sistema. */
@@ -698,7 +715,8 @@ int llm_ai_load_model_ex(const char* model_path, const llm_ai_model_params* p) {
 
     LlamaModel* entry = (LlamaModel*)calloc(1, sizeof(LlamaModel));
     if (entry == NULL) return -1;
-    entry->n_gpu_layers_used = p->n_gpu_layers;
+    entry->cpu_only = cpu_only;
+    entry->n_gpu_layers_used = cpu_only ? 0 : p->n_gpu_layers;
     entry->load_mode_used = (int)model_params.load_mode;
     entry->n_cpu_moe_effective = n_cpu_moe;
 
@@ -853,6 +871,10 @@ int llm_ai_create_session_ex(int model_handle, const llm_ai_session_params* p_in
             ? LLAMA_FLASH_ATTN_TYPE_DISABLED : LLAMA_FLASH_ATTN_TYPE_ENABLED;
     }
     if (p_in->offload_kqv >= 0) ctx_params.offload_kqv = p_in->offload_kqv != 0;
+    if (model->cpu_only) {   /* solo CPU: KV e operazioni host restano sulla CPU (niente offload verso il device) */
+        ctx_params.offload_kqv = false;
+        ctx_params.op_offload = false;
+    }
 
     llama_context* ctx = llama_init_from_model(model->model, ctx_params);
     if (ctx == NULL) { pthread_mutex_unlock(&g_registry_mutex); return -1; }
@@ -1441,6 +1463,7 @@ static int llm_emb_run_once(LlamaModel* model, const llama_token* tokens, int n_
         if (model->emb_ctx != NULL) llama_free(model->emb_ctx);
         model->emb_ctx = NULL;
         llama_context_params cp = llama_context_default_params();
+        if (model->cpu_only) { cp.offload_kqv = false; cp.op_offload = false; }   /* device=cpu */
         cp.n_ctx = need;
         cp.n_batch = need;
         cp.n_ubatch = need;

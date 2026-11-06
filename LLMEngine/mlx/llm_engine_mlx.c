@@ -3,8 +3,21 @@
  * token-id: caps = IDS (la tokenizzazione sta a monte, in C#). */
 #include "llmengine.h"
 #include "llmengine_mlx.h"
+#include "llm_engine_opts.h"
+#include <stdio.h>
+#include <string.h>
 
-static LlmEngineLlmModel mlx_load(const char* path) { return (LlmEngineLlmModel)llm_ai_mlx_load_model(path); }
+/* Opzione comune `device=cpu`: il motore MLX gira solo sulla GPU Apple. Si RIFIUTA con un messaggio
+ * esplicito invece di ignorare in silenzio la richiesta e usare comunque la GPU. */
+static LlmEngineLlmModel mlx_load(const char* path) {
+    char dev[16] = {0};
+    if (llm_ai_mlx_opt_get_str("device", dev, (int)sizeof dev) == 0 && strcmp(dev, "cpu") == 0) {
+        fprintf(stderr, "[mlx] device=cpu non supportato dal motore MLX (solo GPU Apple). "
+                        "Usare un GGUF col ramo llama.cpp, oppure device=auto.\n");
+        return NULL;
+    }
+    return (LlmEngineLlmModel)llm_ai_mlx_load_model(path);
+}
 static void        mlx_free(LlmEngineLlmModel m)    { llm_ai_mlx_free_model((llm_ai_mlx_model_handle)m); }
 static LlmEngineLlmSession mlx_sess(LlmEngineLlmModel m)  { return (LlmEngineLlmSession)llm_ai_mlx_create_session((llm_ai_mlx_model_handle)m); }
 static void        mlx_dsess(LlmEngineLlmSession s) { llm_ai_mlx_destroy_session((llm_ai_mlx_session_handle)s); }

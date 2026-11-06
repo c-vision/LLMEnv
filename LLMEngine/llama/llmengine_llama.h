@@ -75,6 +75,12 @@ typedef struct {
 
     int32_t check_tensors;   /* 0/1, default 0 */
     int32_t no_host;         /* 0/1, default 0 (bypass host buffer) */
+
+    /* Solo CPU (0/1, default 0). 1 = NESSUN dispositivo GPU: strati tutti in CPU, lista
+     * dispositivi ristretta al backend CPU, e (sulla sessione) niente offload della KV ne' delle
+     * operazioni host sul device. Campo in coda: i chiamanti con struct piu' piccola (campo
+     * assente, vedi `size`) restano a 0. */
+    int32_t cpu_only;
 } llm_ai_model_params;
 
 void llm_ai_model_params_defaults(llm_ai_model_params* p);
