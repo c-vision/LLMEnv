@@ -121,6 +121,13 @@ void llmengine_moe_config_defaults(LlmEngineMoeRuntimeConfig* out) {
     memset(out, 0, sizeof(*out));
     out->mode = LLMENGINE_MOE_MODE_SWAP;
     out->device = LLMENGINE_MOE_DEVICE_AUTO;
+    /* Opzione comune `device=cpu` (registro opzioni, mai env): il compute degli esperti del runtime MoE
+     * e' SEMPRE su CPU (il backend Metal degli esperti non e' istanziato dal runtime), quindi `cpu` e'
+     * onorato -- e riportato in stats.device -- invece di essere ignorato. `auto`/`gpu`/non impostato
+     * lasciano AUTO: nessun cambio di comportamento. Un cfg ESPLICITO (BASIC/moestream) resta sovrano. */
+    { char dev[16] = {0};
+      if (llm_ai_mlx_opt_get_str("device", dev, (int)sizeof dev) == 0 && strcmp(dev, "cpu") == 0)
+          out->device = LLMENGINE_MOE_DEVICE_CPU; }
     const char* cm = llm_ai_mlx_opt_env("LLMENGINE_MOE_CACHE_MB");
     out->cache_mb = (cm != NULL && atoi(cm) > 0) ? (uint64_t)atoi(cm) : 0;
     const char* aw = llm_ai_mlx_opt_env("LLMENGINE_MOE_ASYNC_WORKERS");
