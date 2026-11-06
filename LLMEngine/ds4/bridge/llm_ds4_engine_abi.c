@@ -69,7 +69,7 @@ static int ds4n_want_offload(void) {
         return on ? 1 : 0;
     return 0;
 }
-/* `prefill` (0 = default del motore): nessuna env, nessun default inventato. */
+/* `prefill` (0 = default del bridge, 2048): nessuna env. */
 static int ds4n_prefill_chunk(void) {
     int v = 0;
     if (llm_ai_mlx_opt_get_int("prefill", &v) == 0 && v > 0) return v;

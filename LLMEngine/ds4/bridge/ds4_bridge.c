@@ -71,6 +71,8 @@ ds4_bridge* ds4_bridge_open_opts(const char* model, int ctx, int stream, int pre
     return ds4_bridge_open2(model, &o);
 }
 
+/* Prefill chunk usato quando il chiamante passa 0 (l'engine userebbe 4096, troppo per il limite GPU di default). */
+#define DS4_BRIDGE_DEFAULT_PREFILL_CHUNK 2048
 ds4_bridge* ds4_bridge_open2(const char* model, const ds4_bridge_options* o) {
     ds4_bridge_options d;
     int ctx;
@@ -91,7 +93,9 @@ ds4_bridge* ds4_bridge_open2(const char* model, const ds4_bridge_options* o) {
     opt.ssd_streaming = d.stream ? true : false;
     /* 0 = auto-sizing (ds4_engine_configure_streaming_auto_cache): non si inventa una formula. */
     if (d.cache_bytes > 0) opt.ssd_streaming_cache_bytes = d.cache_bytes;
-    if (d.prefill_chunk > 0) opt.prefill_chunk = (uint32_t)d.prefill_chunk;
+    /* 0 = DS4_BRIDGE_DEFAULT_PREFILL_CHUNK (2048): col default dell'engine (4096) il percorso a sessione supera il limite GPU
+     * di 96 GiB con il modello Flash da 97,6 GB (misurato, Insufficient Memory al primo prefill). */
+    opt.prefill_chunk = (uint32_t)(d.prefill_chunk > 0 ? d.prefill_chunk : DS4_BRIDGE_DEFAULT_PREFILL_CHUNK);
     /* MTP/DSpark: opzioni dell'upstream, passate cosi' come sono. */
     if (d.mtp_path && *d.mtp_path) opt.mtp_path = d.mtp_path;
     opt.dspark = d.dspark ? true : false;

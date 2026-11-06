@@ -10,7 +10,7 @@ extern "C" {
 typedef struct ds4_bridge ds4_bridge;
 
 /* Apre il MOTORE (pesi; nessuna sessione: le sessioni si creano con `_session_new`).
- * `prefill_chunk` = 0 -> default del motore. */
+ * `prefill_chunk` = 0 -> 2048 (non i 4096 del motore: vedi ds4_bridge.c). */
 ds4_bridge* ds4_bridge_open(const char* model, int ctx, int stream, int prefill_chunk);
 /* inspect_only=1: valida solo configurazione/metadati (nessun peso caricato). */
 ds4_bridge* ds4_bridge_open_ex(const char* model, int ctx, int stream, int prefill_chunk, int inspect_only);
@@ -23,7 +23,7 @@ ds4_bridge* ds4_bridge_open_opts(const char* model, int ctx, int stream, int pre
 typedef struct {
     int ctx;                /* 0 = default del bridge (32768) */
     int stream;             /* 1 = esperti in streaming da disco */
-    int prefill_chunk;      /* 0 = default del motore */
+    int prefill_chunk;      /* 0 = 2048 (default del bridge) */
     uint64_t cache_bytes;   /* 0 = auto-sizing del motore */
     const char* mtp_path;   /* NULL/"" = nessun draft MTP */
     int dspark;             /* 1 = proposta speculativa DSpark (richiede mtp_path) */
