@@ -414,6 +414,36 @@ int llmengine_moe_generate(LlmEngineMoeRuntime* rt, const int32_t* prompt, uint3
     if (!rt->loaded) return LLMENGINE_MOE_ERR_INVALID;
     if (rt->meta.hidden_size == 0) return LLMENGINE_MOE_ERR_ADAPTER;
 
+    /* Adapter con vocabolario (GGUF): `forward` riceve ID di token (come float) e scrive i LOGITS
+     * [vocab] in `out`. Qui sotto il vecchio percorso (stato [hidden] riusato come ingresso) allocava
+     * solo `hidden` float: l'adapter ne scriveva `vocab` => heap overflow (crash intermittente su
+     * OLMoE, trovato con ASan in gguf_lmhead). Si fa un vero decode autoregressivo greedy. */
+    if (rt->meta.vocab > 0) {
+        const uint32_t V = rt->meta.vocab;
+        if (prompt == NULL || n_prompt == 0) return LLMENGINE_MOE_ERR_INVALID;
+        float* logits = (float*)malloc((size_t)V * sizeof(float));
+        float* ids = (float*)malloc((size_t)n_prompt * sizeof(float));
+        if (logits == NULL || ids == NULL) { free(logits); free(ids); return LLMENGINE_MOE_ERR_NO_MEMORY; }
+        for (uint32_t t = 0; t < n_prompt; ++t) {
+            if (prompt[t] < 0 || (uint32_t)prompt[t] >= V) { free(logits); free(ids); return LLMENGINE_MOE_ERR_INVALID; }
+            ids[t] = (float)prompt[t];   /* esatto per id < 2^24 */
+        }
+        const LlmEngineMoeModelAdapter* ad = &rt->adapters[rt->active];
+        if (ad->reset != NULL) ad->reset(ad->self);   /* one-shot: ogni generate parte da posizione 0 */
+        LlmEngineMoeStatus fs = llmengine_moe_forward(rt, ids, n_prompt, logits);
+        uint32_t made = 0;
+        while (fs == LLMENGINE_MOE_OK && made < n_out) {
+            uint32_t best = 0; float bv = logits[0];
+            for (uint32_t j = 1; j < V; ++j) if (logits[j] > bv) { bv = logits[j]; best = j; }
+            out[made++] = (int32_t)best;
+            if (made >= n_out) break;
+            ids[0] = (float)best;
+            fs = llmengine_moe_forward(rt, ids, 1u, logits);
+        }
+        free(logits); free(ids);
+        return (fs != LLMENGINE_MOE_OK && made == 0) ? (int)fs : (int)made;
+    }
+
     /* Stato di lavoro: l'ultimo hidden [1 x h]. Il prompt inizializza lo stato in modo
      * deterministico (l'adapter reale fara' embedding/lm_head; qui la scelta e' argmax). */
     uint32_t h = rt->meta.hidden_size;

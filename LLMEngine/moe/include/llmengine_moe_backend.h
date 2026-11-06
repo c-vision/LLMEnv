@@ -36,6 +36,10 @@ typedef struct LlmEngineMoeModelAdapter {
 
     /* Libera `self` (gia' registrato; il runtime lo invoca in destroy). */
     void (*destroy)(void* self);
+
+    /* OPZIONALE (NULL = nessuno). Riporta l'adapter all'inizio di una sequenza (posizione/KV): chiamato da
+     * llmengine_moe_generate prima di ogni decode one-shot. */
+    void (*reset)(void* self);
 } LlmEngineMoeModelAdapter;
 
 #endif /* LLMENGINE_MOE_BACKEND_H */

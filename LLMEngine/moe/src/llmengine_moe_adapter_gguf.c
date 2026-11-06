@@ -190,6 +190,8 @@ static LlmEngineMoeStatus gguf_forward(void* self, LlmEngineMoeRuntime* rt, cons
                                  uint32_t hidden, float* out) {
     GgufSelf* s = (GgufSelf*)self;
     if (hidden != s->cfg.hidden) return LLMENGINE_MOE_ERR_INVALID;
+    /* La KV ha `ctx` posizioni per testa: scrivere oltre sforava il buffer (heap overflow). Si rifiuta. */
+    if (seq == 0 || (uint64_t)s->pos + seq > s->cfg.ctx) return LLMENGINE_MOE_ERR_INVALID;
     s->rt = rt;
     /* Fase 2 (stile DS4): apre lo store al primo forward, dal config del runtime (mode+cache_mb).
      * RESIDENT → mmap zero-copy; SWAP → pread+LRU bundle. Fallback su dequant-on-read se assente.
@@ -276,6 +278,9 @@ static LlmEngineMoeStatus gguf_forward(void* self, LlmEngineMoeRuntime* rt, cons
     free(x); free(y); free(xn);
     return ls;
 }
+
+/* Riporta l'adapter a inizio sequenza: la KV si indicizza per posizione, basta azzerarla. */
+static void gguf_reset(void* self) { GgufSelf* s = (GgufSelf*)self; if (s != NULL) s->pos = 0; }
 
 static LlmEngineMoeStatus gguf_load(void* self, const char* path, LlmEngineMoeModelMeta* meta) {
     GgufSelf* s = (GgufSelf*)self;
@@ -415,5 +420,6 @@ LlmEngineMoeModelAdapter llmengine_moe_gguf_adapter(void) {
     a.load = gguf_load;
     a.forward = gguf_forward;
     a.destroy = gguf_destroy;
+    a.reset = gguf_reset;
     return a;
 }
