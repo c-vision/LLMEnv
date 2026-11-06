@@ -142,3 +142,59 @@ if(APPLE)
     add_custom_target(llm_vision_apple ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/libllm_vision_apple.dylib)
     add_dependencies(llm_ai_llamacpp llm_vision_apple)
 endif()
+
+# ── Variante SENZA Metal (macOS, opt-in) ─────────────────────────────────────────────────────────
+# Con `device=cpu` il ramo llama non USA la GPU, ma ggml registra comunque il backend Metal nel
+# costruttore del registro (GGML_USE_METAL e' a compile-time): misurato su un GGUF da 1 MB,
+# ~137 MB di footprint e ~50 ms di avvio spesi solo per inizializzare un device mai usato.
+# L'unico modo di evitarlo e' una libreria llama.cpp compilata con GGML_METAL=OFF: questa variante
+# (libllm_ai_llamacpp_cpu) e' una SECONDA build dello stesso sorgente (stesso tag pinnato), via
+# ExternalProject perche' due `ggml` non possono convivere nello stesso progetto CMake. Il dylib
+# principale la carica con dlopen quando `device=cpu` (vedi llm_engine_llama.c). Se non c'e', il
+# comportamento resta quello solo-CPU senza variante (Metal inizializzato ma non usato).
+# Su Linux/Windows il problema non esiste (nessun backend Metal): l'opzione non fa nulla.
+option(LLMENGINE_LLAMA_CPU_VARIANT "macOS: build libllm_ai_llamacpp_cpu (llama.cpp senza Metal) per device=cpu" OFF)
+if(LLMENGINE_LLAMA_CPU_VARIANT AND APPLE)
+    include(ExternalProject)
+    set(_LCPU_BIN ${CMAKE_CURRENT_BINARY_DIR}/llama_cpu)
+    set(_LCPU_LIBS
+        ${_LCPU_BIN}/src/libllama.a
+        ${_LCPU_BIN}/tools/mtmd/libmtmd.a
+        ${_LCPU_BIN}/common/libllama-common.a
+        ${_LCPU_BIN}/common/libllama-common-base.a
+        ${_LCPU_BIN}/ggml/src/libggml.a
+        ${_LCPU_BIN}/ggml/src/libggml-cpu.a
+        ${_LCPU_BIN}/ggml/src/ggml-blas/libggml-blas.a
+        ${_LCPU_BIN}/ggml/src/libggml-base.a
+        ${_LCPU_BIN}/vendor/cpp-httplib/libcpp-httplib.a)
+    ExternalProject_Add(llama_cpp_cpu
+        SOURCE_DIR ${llama_cpp_SOURCE_DIR}
+        BINARY_DIR ${_LCPU_BIN}
+        CMAKE_ARGS -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+                   -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+                   -DGGML_METAL=OFF -DGGML_BLAS=ON
+                   -DBUILD_SHARED_LIBS=OFF
+                   -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+                   -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF
+                   -DLLAMA_BUILD_MTMD=ON -DLLAMA_BUILD_COMMON=ON -DLLAMA_BUILD_TOOLS=ON
+        BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target llama mtmd llama-common
+        INSTALL_COMMAND ""
+        BUILD_BYPRODUCTS ${_LCPU_LIBS})
+
+    add_library(llm_ai_llamacpp_cpu SHARED
+        llmengine_llama.c llmengine_llama_ocr.c llm_engine_llama.c)
+    add_dependencies(llm_ai_llamacpp_cpu llama_cpp_cpu)
+    target_compile_definitions(llm_ai_llamacpp_cpu PRIVATE LLMENGINE_LLAMA_VARIANT_CPU=1)
+    target_include_directories(llm_ai_llamacpp_cpu PUBLIC . PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../Options
+        ${llama_cpp_SOURCE_DIR}/include ${llama_cpp_SOURCE_DIR}/ggml/include
+        ${llama_cpp_SOURCE_DIR}/common ${llama_cpp_SOURCE_DIR}/tools/mtmd
+        ${llama_cpp_SOURCE_DIR}/vendor ${llama_cpp_SOURCE_DIR})
+    target_link_libraries(llm_ai_llamacpp_cpu PRIVATE llmengine_opts ${_LCPU_LIBS}
+        "-framework Accelerate" "-framework Foundation" m)
+    set_target_properties(llm_ai_llamacpp_cpu PROPERTIES
+        OUTPUT_NAME "llm_ai_llamacpp_cpu" POSITION_INDEPENDENT_CODE ON LINKER_LANGUAGE CXX)
+    # il dylib principale la cerca accanto a se' (dladdr): stessa cartella di output
+    add_dependencies(llm_ai_llamacpp llm_ai_llamacpp_cpu)
+endif()

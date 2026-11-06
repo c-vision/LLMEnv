@@ -258,4 +258,51 @@ static const LlmEngineLlmEngine LLMENGINE_LLAMA_IDS_ENGINE = {
     .free_str = lc_free_str,
 };
 
-const LlmEngineLlmEngine* llmengine_llm_engine_llamacpp_ids(void) { return &LLMENGINE_LLAMA_IDS_ENGINE; }
+#if defined(__APPLE__) && !defined(LLMENGINE_LLAMA_VARIANT_CPU)
+#include <dlfcn.h>
+#include <libgen.h>
+#include <limits.h>
+/* device=cpu su macOS: ggml registra Metal nel costruttore del registro (compile-time), quindi con
+ * questa libreria il device Metal viene comunque inizializzato (~137 MB, ~50 ms) pur senza usarlo.
+ * Se accanto a questo dylib c'e' la VARIANTE senza Metal (libllm_ai_llamacpp_cpu.dylib, build opt-in
+ * LLMENGINE_LLAMA_CPU_VARIANT) la si carica e si restituisce IL SUO motore: tutte le funzioni
+ * dell'ABI appartengono alla variante. Le opzioni gia' impostate qui vengono COPIATE nel registro
+ * della variante (ha il suo: libreria separata). Ritorna NULL se la variante non c'e' o non e'
+ * utilizzabile: il chiamante ricade sul percorso solo-CPU di questa libreria. */
+static const LlmEngineLlmEngine* lc_try_cpu_variant(void) {
+    static const LlmEngineLlmEngine* cached = NULL;
+    static int tried = 0;
+    if (tried) return cached;
+    tried = 1;
+    Dl_info info;
+    if (!dladdr((void*)&lc_try_cpu_variant, &info) || !info.dli_fname) return NULL;
+    char path[PATH_MAX];
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s", info.dli_fname);
+    snprintf(path, sizeof path, "%s/libllm_ai_llamacpp_cpu.dylib", dirname(dir));
+    void* h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!h) return NULL;   /* variante assente: nessun messaggio, e' la configurazione normale */
+    int (*v_set)(const char*, const char*) = (int (*)(const char*, const char*))dlsym(h, "llm_ai_mlx_opt_set");
+    const LlmEngineLlmEngine* (*v_eng)(void) =
+        (const LlmEngineLlmEngine* (*)(void))dlsym(h, "llmengine_llm_engine_llamacpp_ids");
+    if (!v_set || !v_eng) { dlclose(h); return NULL; }
+    for (int i = 0, n = llm_ai_mlx_opt_count(); i < n; i++) {
+        const char* name = NULL; char val[512];
+        if (llm_ai_mlx_opt_at(i, &name, NULL, val, (int)sizeof val) != 0 || !name) continue;
+        if (llm_ai_mlx_opt_is_set(name) == 1) (void)v_set(name, val);
+    }
+    cached = v_eng();
+    fprintf(stderr, "[llamacpp] device=cpu: variante senza Metal (%s)\n", path);
+    return cached;
+}
+#endif
+
+const LlmEngineLlmEngine* llmengine_llm_engine_llamacpp_ids(void) {
+#if defined(__APPLE__) && !defined(LLMENGINE_LLAMA_VARIANT_CPU)
+    if (lc_device_is_cpu()) {
+        const LlmEngineLlmEngine* v = lc_try_cpu_variant();
+        if (v) return v;
+    }
+#endif
+    return &LLMENGINE_LLAMA_IDS_ENGINE;
+}

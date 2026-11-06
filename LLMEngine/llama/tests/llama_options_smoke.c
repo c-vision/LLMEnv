@@ -35,6 +35,13 @@ int main(int argc, char** argv) {
     /* 3. sessione + generazione */
     LlmEngineLlmSession s = e->create_session(m);
     if (s == NULL) { fprintf(stderr, "FAIL session\n"); return 1; }
+    /* sampling DETERMINISTICO: senza, il seed e' casuale e gli id cambiano da un run all'altro
+     * (rendendo inutile il confronto fra device). temperature 0 = greedy, seed fisso. */
+    if (e->set_sampling) {
+        LlmEngineLlmSampling sp = { .temperature = 0.0f, .top_p = 1.0f, .top_k = 1,
+                                    .repetition_penalty = 1.0f, .seed = 12345 };
+        if (e->set_sampling(s, &sp) != 0) { fprintf(stderr, "FAIL set_sampling\n"); return 1; }
+    }
     int32_t ids[4] = { 1, 2, 3, 4 };
     if (e->append_ids(s, ids, 4) != 0) { fprintf(stderr, "FAIL append_ids\n"); return 1; }
     int32_t out[8] = {0};

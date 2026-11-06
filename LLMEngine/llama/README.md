@@ -48,6 +48,19 @@ engines (MLX today) refuse `device=cpu` with an explicit error instead of silent
 Check it with `llama_options_smoke <model.gguf> cpu`: the log shows `offloaded 0/N layers`, CPU
 KV and compute buffers, and a single graph split.
 
+**Dropping Metal entirely (macOS, opt-in).** ggml registers the Metal backend at compile time, so
+even with `device=cpu` this library still initializes a Metal device it never uses (measured on a
+1 MB GGUF: ~137 MB of footprint and ~50 ms of startup). Configure with
+`-DLLMENGINE_LLAMA_CPU_VARIANT=ON` to also build `libllm_ai_llamacpp_cpu` — the same sources against a
+second llama.cpp built with `GGML_METAL=OFF` (an ExternalProject, same pinned tag). When
+`device=cpu` is set *before* `llmengine_llm_engine_llamacpp_ids()` is called, the main library
+`dlopen`s the variant sitting next to it, copies the options already set into the variant's own
+registry, and returns the variant's engine (all ABI functions then belong to the variant). If the
+variant is absent it falls back silently to the CPU-only path above. Measured: footprint 162 MB (GPU)
+-> 7.4 MB, startup 70 -> 10 ms; the variant has no Metal symbols or framework.
+Scope: the `llamacpp_ids` engine ABI only; the other `llm_ai_*` entry points of the main library are
+unchanged.
+
 Smoke tests (OFF by default): `-DLLMENGINE_LLAMA_BUILD_TESTS=ON` builds
 `llama_params_smoke` and `llama_options_smoke`. Both must call `llm_ai_shutdown()`
 before exiting; otherwise ggml-metal's teardown trips a residency-set assert
