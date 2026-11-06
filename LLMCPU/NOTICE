@@ -1,0 +1,24 @@
+LLMCPU
+======
+
+I kernel in src/llmcpu_kernels.c sono DERIVATI da `src/core/k3_ops.c` del progetto
+
+    kimi-k3-in-c  (https://github.com/FareedKhan-dev/kimi-k3-in-c)
+    Copyright 2026 the kimi-k3-in-c authors
+    Licenza: Apache License, Version 2.0
+
+Modifiche rispetto all'originale (Apache-2.0 sez. 4(b)):
+  - simboli rinominati k3_ -> llmcpu_, K3_ -> LLMCPU_;
+  - estratti solo i kernel foglia indipendenti dall'architettura (rmsnorm, situ_glu,
+    shortconv, kda_decay, kda_step, matmul f32/bf16/mxfp4, mxfp4_dequant);
+  - rimossi il contatore k3_expert_drops, il kernel int8 del modello draft (matmul_q8) e
+    ogni riferimento a K3Cfg / grafo forward;
+  - helper llmcpu_bf16f e llmcpu_fatal_oom riscritti localmente; messaggi in italiano.
+Il contratto numerico (ordine di somma fissato, accumulo double, -ffp-contract=off) e' quello
+dell'originale.
+
+Non sono inclusi pesi, fixture o altri file del progetto originale. I test (tests/) sono
+scritti per LLMEnv e usano solo ingressi sintetici.
+
+Il codice originale resta sotto Apache-2.0; il testo della licenza e' nel file LICENSE della
+radice di LLMEnv.
