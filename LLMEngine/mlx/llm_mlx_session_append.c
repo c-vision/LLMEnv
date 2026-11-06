@@ -431,3 +431,78 @@ int llm_ai_mlx_session_capture_hidden(llm_ai_mlx_session_handle handle,
     free_output_tensors(&t);
     return ok ? n_ids : -1;
 }
+
+/* ── CATTURA DEL RESIDUAL PER LAYER (richiesta del piano Weight-Space Programming, fase W5) ────────────────
+ * SOLA LETTURA, costo zero se non usata: riusa l'hook per-layer già presente in forward_tokens_batch
+ * (g_df2_pf_hook, armato solo durante questa chiamata e poi ripristinato); nessun hook permanente nel loop di decode.
+ * `llm_ai_mlx_capture_layers`: sessione TEMPORANEA (la KV del chiamante non viene toccata), come embed_ids.
+ * Per ognuno dei `nlayers` layer richiesti scrive, per ogni posizione, l'hidden DOPO il layer (= residual stream
+ * dopo attenzione+MLP, PRIMA della norma finale) in float32. Layout di `out`: [nlayers][n_ids][hidden], row-major.
+ * layers[i] in [0, n_layers); ripetizioni ammesse. Ritorna n_ids, -1 su errore (handle, indice, cap insufficiente,
+ * chunk fallito). Cattura di attn_out/mlp_out/probabilità di attenzione: NON in questo giro. */
+#define LLM_LCAP_MAXL 64
+static struct { int on, n, layers[LLM_LCAP_MAXL]; mlx_array snap[LLM_LCAP_MAXL]; mlx_stream st; } g_lcap = {0};
+static void lcap_hook(int layer, mlx_array h, int n_tokens, int cache_offset) {
+    (void)n_tokens; (void)cache_offset;
+    if (!g_lcap.on) return;
+    for (int c = 0; c < g_lcap.n; c++) if (g_lcap.layers[c] == layer) {
+        mlx_array s32 = mlx_array_new();
+        if (mlx_astype(&s32, h, MLX_FLOAT32, g_lcap.st) == 0) { mlx_array_free(g_lcap.snap[c]); g_lcap.snap[c] = s32; } else mlx_array_free(s32);
+    }
+}
+
+/* un chunk su una sessione esistente: out = [nlayers][n_ids][hidden] */
+static int lcap_chunk(LlmMlxSession* s, const int32_t* ids, int n_ids, const int* layers, int nl, float* out) {
+    LlmMlxModel* m = s->model;
+    OutputTensors t;
+    if (!load_output_tensors(m, &t)) return -1;
+    void (*saved_hook)(int, mlx_array, int, int) = g_df2_pf_hook;
+    int saved_active = g_df2_pf_active;
+    g_lcap.on = 1; g_lcap.n = nl; g_lcap.st = m->stream;
+    for (int c = 0; c < nl; c++) { g_lcap.layers[c] = layers[c]; g_lcap.snap[c] = mlx_array_new(); }
+    g_df2_pf_hook = lcap_hook; g_df2_pf_active = 1;
+    mlx_array h = mlx_array_new();
+    bool ok = forward_tokens_batch(m, s, t.embed_w, t.embed_s, t.embed_b, ids, n_ids, s->cache_offset,
+                                   s->k_cache, s->v_cache, s->has_cache, &h);
+    g_df2_pf_hook = saved_hook; g_df2_pf_active = saved_active;       /* disarma SEMPRE */
+    g_lcap.on = 0;
+    const size_t H = (size_t)m->cfg.hidden_size, per = (size_t)n_ids * H;
+    for (int c = 0; ok && c < nl; c++) {
+        ok = mlx_array_size(g_lcap.snap[c]) == per && mlx_array_eval(g_lcap.snap[c]) == 0;
+        const float* d = ok ? mlx_array_data_float32(g_lcap.snap[c]) : NULL;
+        if (!d) ok = false; else memcpy(out + (size_t)c * per, d, per * sizeof(float));
+    }
+    for (int c = 0; c < nl; c++) { mlx_array_free(g_lcap.snap[c]); g_lcap.snap[c] = mlx_array_new(); }
+    mlx_array_free(h);
+    if (ok) { s->cache_offset += n_ids; session_history_append(s, ids, n_ids); }
+    mlx_clear_cache();
+    free_output_tensors(&t);
+    return ok ? n_ids : -1;
+}
+
+int llm_ai_mlx_capture_layers(llm_ai_mlx_model_handle model_handle, const int32_t* token_ids, int n_ids,
+                              const int* layers, int nlayers, float* out, int cap) {
+    if (model_handle == NULL || token_ids == NULL || n_ids <= 0 || layers == NULL || nlayers <= 0 ||
+        nlayers > LLM_LCAP_MAXL || out == NULL) return -1;
+    LlmMlxModel* m = (LlmMlxModel*)model_handle;
+    for (int c = 0; c < nlayers; c++) if (layers[c] < 0 || layers[c] >= m->cfg.n_layers) return -1;
+    const int64_t H = m->cfg.hidden_size;
+    if ((int64_t)cap < (int64_t)nlayers * n_ids * H) return -1;
+    llm_ai_mlx_session_handle sh = llm_ai_mlx_create_session(model_handle);
+    if (!sh) return -1;
+    LlmMlxSession* s = (LlmMlxSession*)sh;
+    { int _g = llm_mlx_active_guard(m); if (_g != 0) { llm_ai_mlx_destroy_session(sh); return _g; } }
+    const int chunk = s->prefill_chunk_size > 0 ? s->prefill_chunk_size : 2048;
+    float* buf = (float*)malloc((size_t)nlayers * (size_t)(n_ids < chunk ? n_ids : chunk) * (size_t)H * sizeof(float));
+    int rc = buf ? n_ids : -1;
+    for (int off = 0; rc > 0 && off < n_ids; off += chunk) {
+        int c = n_ids - off < chunk ? n_ids - off : chunk;
+        if (lcap_chunk(s, token_ids + off, c, layers, nlayers, buf) < 0) { rc = -1; break; }
+        for (int l = 0; l < nlayers; l++)
+            memcpy(out + ((size_t)l * (size_t)n_ids + (size_t)off) * (size_t)H, buf + (size_t)l * (size_t)c * (size_t)H,
+                   (size_t)c * (size_t)H * sizeof(float));
+    }
+    free(buf);
+    llm_ai_mlx_destroy_session(sh);
+    return rc;
+}

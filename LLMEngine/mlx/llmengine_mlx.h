@@ -508,6 +508,14 @@ int llm_ai_mlx_session_capture_hidden(llm_ai_mlx_session_handle session_handle,
                                       const int32_t* token_ids, int n_ids,
                                       float* out, int cap);
 
+/* CATTURA DEL RESIDUAL PER LAYER (WSP W5; append-only, nessuna firma esistente cambia). SOLA LETTURA su sessione
+ * temporanea (la KV del chiamante non e' toccata); costo zero se non chiamata (hook per-layer armato solo qui).
+ * Per ognuno dei `nlayers` (<= 64) layer in `layers` scrive, per ogni posizione, l'hidden DOPO il layer (residual
+ * dopo attenzione+MLP, prima della norma finale) in float32. `out`: [nlayers][n_ids][hidden], cap >= nlayers*n_ids*hidden.
+ * Ritorna n_ids, -1 su errore. Non copre attn_out/mlp_out/probabilita' di attenzione (richieste distinte). */
+int llm_ai_mlx_capture_layers(llm_ai_mlx_model_handle model_handle, const int32_t* token_ids, int n_ids,
+                              const int* layers, int nlayers, float* out, int cap);
+
 /* EMBEDDING IDS-based (CAP_EMBED, ABI v4). `llm_ai_mlx_embed_dim` ritorna la dimensione
  * dell'embedding (hidden_size), o -1. `llm_ai_mlx_embed_ids` calcola il mean-pool dell'hidden
  * dell'ultimo layer su TUTTI i token di `token_ids` (n_ids), scrivendo `dim` float in `out`
