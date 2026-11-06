@@ -84,6 +84,8 @@ ds4_bridge* ds4_bridge_open2(const char* model, const ds4_bridge_options* o) {
     ctx = d.ctx > 0 ? d.ctx : 32768;      /* context_size=0 non crea la sessione */
     memset(&opt, 0, sizeof opt);
     opt.inspect_only = d.inspect_only ? true : false;
+    /* backend: struct azzerata = DS4_BACKEND_METAL (storico). Solo con `cpu` si passa a quello CPU. */
+    if (d.cpu) opt.backend = DS4_BACKEND_CPU;
     opt.model_path = model;
     opt.context_size = ctx;
     opt.ssd_streaming = d.stream ? true : false;

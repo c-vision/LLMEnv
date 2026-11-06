@@ -29,6 +29,7 @@ typedef struct {
     int dspark;             /* 1 = proposta speculativa DSpark (richiede mtp_path) */
     int dspark_strict;      /* 1 = accettazione strict */
     int inspect_only;       /* 1 = valida solo i metadati */
+    int cpu;                /* 1 = backend CPU di ds4 (DS4_BACKEND_CPU, "correctness reference"); 0 = default (GPU) */
 } ds4_bridge_options;
 
 ds4_bridge* ds4_bridge_open2(const char* model, const ds4_bridge_options* o);

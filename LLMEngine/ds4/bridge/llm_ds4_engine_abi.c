@@ -91,6 +91,12 @@ static float ds4n_min_p(void) {
     return 0.0f;
 }
 
+/* Opzione comune `device=cpu` (registro, mai env) -> backend CPU di ds4. `auto`/`gpu`/non impostata: GPU. */
+static int ds4n_device_cpu(void) {
+    char dev[16] = {0};
+    return llm_ai_mlx_opt_get_str("device", dev, (int)sizeof dev) == 0 && strcmp(dev, "cpu") == 0;
+}
+
 static LlmEngineLlmModel ds4n_load(const char* path) {
     ds4n_model* m;
     ds4_bridge* chk;
@@ -145,6 +151,7 @@ static int ds4n_ensure(ds4n_model* m) {
         o.mtp_path = mtp[0] ? mtp : NULL;
         o.dspark = dspark;
         o.dspark_strict = strict;
+        o.cpu = ds4n_device_cpu();
         m->b = ds4_bridge_open2(m->path, &o);
         if (m->b) break;
         if (m->want > 0 || ctx <= DS4N_MIN_CTX) {   /* richiesta esplicita o minimo raggiunto */
@@ -161,6 +168,7 @@ static int ds4n_ensure(ds4n_model* m) {
             offload ? ", esperti in streaming" : "",
             (offload && ds4n_cache_bytes()) ? ", cache esperti da registro" : "",
             mtp[0] ? ", MTP" : "");
+    if (o.cpu) fprintf(stderr, "[ds4] device=cpu: backend CPU di ds4 (riferimento di correttezza: lento)\n");
     return 0;
 }
 
