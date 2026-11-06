@@ -3,13 +3,30 @@
  * (append_ids) e generate_ids li passa a llmengine_moe_generate. caps = IDS. */
 #include "llmengine.h"
 #include "llmengine_moe.h"
+#include "llmengine_moe_adapter_gguf.h"
+#include <stdio.h>
 #include <stdlib.h>
 
 typedef struct { LlmEngineMoeRuntime* rt; int32_t* ids; int n, cap; } MoeSession;
 
+/* Unico formato supportato dal runtime: GGUF (magic 'GGUF'), come in llmengine_moe_provider. */
+static int moe_is_gguf(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) return 0;
+    unsigned char m[4] = {0, 0, 0, 0};
+    size_t got = fread(m, 1, 4, f);
+    fclose(f);
+    return got == 4 && m[0] == 'G' && m[1] == 'G' && m[2] == 'U' && m[3] == 'F';
+}
+
 static LlmEngineLlmModel moe_load(const char* path) {
+    if (path == NULL || !moe_is_gguf(path)) return NULL;
     LlmEngineMoeRuntime* rt = llmengine_moe_create();
     if (rt == NULL) return NULL;
+    /* Il runtime senza adapter rifiuta ogni load (ERR_ADAPTER): prima questo adapter ABI non ne
+     * registrava nessuno e load_model falliva SEMPRE. Si registra l'adapter GGUF (come il provider). */
+    LlmEngineMoeModelAdapter ad = llmengine_moe_gguf_adapter();
+    if (ad.self == NULL || llmengine_moe_register_adapter(rt, &ad) != LLMENGINE_MOE_OK) { llmengine_moe_destroy(rt); return NULL; }
     if (llmengine_moe_load_model(rt, path) != LLMENGINE_MOE_OK) { llmengine_moe_destroy(rt); return NULL; }
     return (LlmEngineLlmModel)rt;
 }
