@@ -12,15 +12,68 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <dlfcn.h>
 
 /* ── SWAP/offload esperti (streaming da disco) ─────────────────────────────────────────────────
- * Prima era un env (`LLM_MOE_SWAP_DIR`); ora è una SCELTA del consumer via API (nessun env):
- * `llm_ai_mlx_set_moe_swap_dir(dir)` imposta la dir del modello da cui streamare gli esperti,
- * chiamata PRIMA del load. Con dir non vuota lo streaming è ATTIVO. `llm_mlx_moe_swap_on()` è il
- * gate letto da tutti i path (fused, pretouch, gather_streamed). */
+ * Nessun env: la dir del modello da cui streamare gli esperti arriva (a) dal consumer via API
+ * `llm_ai_mlx_set_moe_swap_dir(dir)` (chiamata PRIMA del load), oppure (b) dal REGISTRO opzioni
+ * dell'host (`gmb_opt_moe_swap_dir` → opzione `moe_swap_dir`), letto all'inizio del load MLX.
+ * Con dir non vuota lo streaming è ATTIVO. `llm_mlx_moe_swap_on()` è il gate letto da tutti i
+ * path (fused, pretouch, gather_streamed). */
 static char g_moe_swap_dir[1024];
 int llm_mlx_moe_swap_on(void) { return g_moe_swap_dir[0] != '\0'; }
 const char* llm_mlx_moe_swap_dir(void) { return g_moe_swap_dir; }
+
+/* ── Dir dello swap dal REGISTRO dell'host ────────────────────────────────────────────────────
+ * L'host (GMBasic) espone `gmb_opt_moe_swap_dir(out, cap)`, che legge l'opzione `moe_swap_dir`
+ * del registro (`AI SET OPTION "moe_swap_dir", …` o sezione `engine` dei settings). Il motore
+ * NON linka l'host (resta autonomo: nessun simbolo irrisolto senza host) e NON legge variabili
+ * d'ambiente: il simbolo si risolve a runtime, quindi fuori da GMBasic la voce è assente. */
+static int (*llm_moe_swap_registry_fn(void))(char*, int) {
+    static int (*fn)(char*, int) = NULL;
+    static int tried = 0;
+    if (!tried) { tried = 1; *(void**)(&fn) = dlsym(RTLD_DEFAULT, "gmb_opt_moe_swap_dir"); }
+    return fn;
+}
+
+/* 1 = il registro fornisce una dir non vuota (copiata in `out`). */
+static int llm_moe_swap_registry_dir(char* out, int cap) {
+    int (*fn)(char*, int) = llm_moe_swap_registry_fn();
+    if (fn == NULL || out == NULL || cap <= 0) return 0;
+    out[0] = '\0';
+    if (fn(out, cap) != 0 || out[0] == '\0') { out[0] = '\0'; return 0; }
+    return 1;
+}
+
+/* La dir corrente è stata messa dal REGISTRO (non dal consumer): serve per tornare OFF se la
+ * voce sparisce tra due load. */
+static int g_moe_swap_from_registry = 0;
+
+/* Applica la dir del registro PRIMA del load (`set_expert_swap` vale solo prima di `load_model`).
+ * Precedenza: una dir GIÀ scelta dal consumer con `llm_ai_mlx_set_moe_swap_dir` vince; quella del
+ * registro è il DEFAULT dell'host. Ritorna 1 se lo stato dello swap è stato cambiato. */
+int llm_mlx_moe_swap_apply_registry(void) {
+    char dir[1024];
+    int have = llm_moe_swap_registry_dir(dir, (int)sizeof dir);
+    if (have) {
+        if (!llm_mlx_moe_swap_on()) {
+            llm_ai_mlx_set_moe_swap_dir(dir);
+            g_moe_swap_from_registry = 1;
+            return 1;
+        }
+        if (g_moe_swap_from_registry && strcmp(dir, g_moe_swap_dir) != 0) {
+            llm_ai_mlx_set_moe_swap_dir(dir);   /* registro cambiato tra due load */
+            return 1;
+        }
+        return 0;
+    }
+    if (g_moe_swap_from_registry) {             /* voce rimossa: si torna resident (RAM) */
+        llm_ai_mlx_set_moe_swap_dir(NULL);
+        g_moe_swap_from_registry = 0;
+        return 1;
+    }
+    return 0;
+}
 
 /* ── TurboQuant: scelta MEMORIA vs VELOCITÀ per gli esperti ─────────────────────────────────────
  * API del motore (NON env): il consumer (gli host, via ABI) la imposta.

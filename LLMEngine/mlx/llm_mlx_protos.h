@@ -215,6 +215,9 @@ int  llm_ai_mlx_moe_prof_write(const char* path);
 int  llm_ai_mlx_moe_hotlist_load(const char* path);
 /* Offload esperti (streaming da disco): stato impostato via API `llm_ai_mlx_set_moe_swap_dir`. */
 int llm_mlx_moe_swap_on(void);
+/* Dir dello swap dal REGISTRO dell'host (`gmb_opt_moe_swap_dir`, opzione `moe_swap_dir`), se
+ * presente: la chiama il load MLX PRIMA di materializzare i pesi. 1 = stato cambiato. */
+int llm_mlx_moe_swap_apply_registry(void);
 /* TurboQuant: 1 = esperti packed (memoria), 0 = affine-2bit residenti (velocita'). */
 int llm_mlx_tq_mem_opt(void);
 /* true se l'ingest SWAP e' realmente aperto (streaming utilizzabile). Condizione per saltare la

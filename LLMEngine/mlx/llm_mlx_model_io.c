@@ -288,6 +288,11 @@ llm_ai_mlx_model_handle llm_ai_mlx_load_model(const char* model_dir) {
     if (getenv("LLM_MLX_ERRTRACE")) mlx_set_error_handler(llm_mlx_err_trace_handler, NULL, NULL);
     if (model_dir == NULL) return NULL;
 
+    /* Swap esperti: la dir può arrivare dal REGISTRO dell'host (`moe_swap_dir`, letto con
+     * `gmb_opt_moe_swap_dir`) e va applicata PRIMA di aprire i pesi (ABI v5). Senza host o con
+     * voce vuota non cambia nulla: resta valida la scelta del consumer via `set_expert_swap`. */
+    llm_mlx_moe_swap_apply_registry();
+
     LlmMlxModel* m = (LlmMlxModel*)malloc(sizeof(LlmMlxModel));
     llm_mlx_model_init(m);
     { size_t _n = strlen(model_dir); if (_n >= sizeof(m->model_dir)) _n = sizeof(m->model_dir)-1; memcpy(m->model_dir, model_dir, _n); m->model_dir[_n] = '\0'; }
