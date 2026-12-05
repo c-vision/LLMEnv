@@ -541,6 +541,14 @@ static int abi_exe_dir(char* out, size_t cap) {
 
 /* `brew --prefix llmenv` (avvia un processo: l'ultima risorsa, una sola volta per processo). */
 static int abi_brew(char* out, size_t cap) {
+#if defined(__wasm32__)
+    /* wasm32-wasi non ha processi: `popen` non esiste in wasi-libc. La ricerca via Homebrew
+     * non è applicabile (non c'è un albero di installazione né una shell) e le altre fonti
+     * di `llmdesc_abi_locate` (accanto a libreria/eseguibile, prefissi di sistema, albero
+     * sorgente) restano attive. Si dichiara la capacità assente, non si finge un esito. */
+    (void)out; (void)cap;
+    return 0;
+#else
     if (g_abi_brew_tried) return g_abi_brew_dir[0] ? abi_hit(g_abi_brew_dir, out, cap) : 0;
     g_abi_brew_tried = 1;
     static const char* cmds[] = { "brew --prefix llmenv 2>/dev/null", "/opt/homebrew/bin/brew --prefix llmenv 2>/dev/null",
@@ -555,6 +563,7 @@ static int abi_brew(char* out, size_t cap) {
         return abi_hit(g_abi_brew_dir, out, cap);
     }
     return 0;
+#endif /* !__wasm32__ */
 }
 
 int llmdesc_abi_locate(char* out, size_t cap, char* how, size_t howcap) {
@@ -562,10 +571,16 @@ int llmdesc_abi_locate(char* out, size_t cap, char* how, size_t howcap) {
     char exe[2048] = "", lib[2048] = "", p[4096];
     const char* env = getenv("LLMDESC_ABI_DIR");
     if (env != NULL && *env != '\0' && abi_hit(env, out, cap)) ABI_FOUND("LLMDESC_ABI_DIR");
+#if defined(__wasm32__)
+    /* wasm32-wasi è un modulo statico: non c'è una libreria dinamica da cui ricavare una
+     * directory (`dladdr`/`Dl_info` non esistono). Restano le altre fonti: variabile
+     * LLMDESC_ABI_DIR, directory dell'eseguibile, prefissi di sistema e albero sorgente. */
+#else
     Dl_info info; if (dladdr((void*)(uintptr_t)&llmdesc_abi_locate, &info) != 0 && info.dli_fname != NULL) {
         snprintf(lib, sizeof lib, "%s", info.dli_fname);
         char* sl = strrchr(lib, '/'); if (sl != NULL) *sl = 0; else lib[0] = 0;
     }
+#endif
     abi_exe_dir(exe, sizeof exe);
     /* (1) accanto alle librerie: pkg e tar.gz portano ABI/ in lib/llmenv, vicino alle dylib. */
     const char* bases[2] = { lib, exe };
